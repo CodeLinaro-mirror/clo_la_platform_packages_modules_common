@@ -160,6 +160,10 @@ class TestProduceDist(unittest.TestCase):
         os.mkdir(self.tmp_out_dir)
         self.tmp_dist_dir = os.path.join(self.tmp_dir, "dist")
         os.mkdir(self.tmp_dist_dir)
+        self.tmp_soong_log_dir = os.path.join(
+            self.tmp_dist_dir, "logs/soong_log"
+        )
+        os.makedirs(self.tmp_soong_log_dir, exist_ok=True)
         os.makedirs(
             os.path.join(self.tmp_dir, "prebuilts/module_sdk/AdServices"),
             exist_ok=True,
@@ -179,6 +183,7 @@ class TestProduceDist(unittest.TestCase):
             metalava_path="path/to/metalava",
             subprocess_runner=subprocess_runner,
             out_dir=self.tmp_out_dir,
+            soong_log_dir=self.tmp_soong_log_dir,
         )
         producer = mm.SdkDistProducer(
             subprocess_runner=subprocess_runner,
@@ -416,6 +421,7 @@ class TestProduceDist(unittest.TestCase):
             metalava_path="path/to/metalava",
             subprocess_runner=subprocess_runner,
             out_dir=self.tmp_out_dir,
+            soong_log_dir=self.tmp_soong_log_dir,
         )
         producer = mm.SdkDistProducer(
             subprocess_runner=subprocess_runner,
@@ -474,6 +480,7 @@ class TestProduceDist(unittest.TestCase):
             metalava_path="path/to/metalava",
             subprocess_runner=subprocess_runner,
             out_dir=self.tmp_out_dir,
+            soong_log_dir=self.tmp_soong_log_dir,
         )
         producer = mm.SdkDistProducer(
             subprocess_runner=subprocess_runner,
@@ -548,6 +555,7 @@ class TestProduceDist(unittest.TestCase):
             metalava_path="path/to/metalava",
             subprocess_runner=subprocess_runner,
             out_dir=self.tmp_out_dir,
+            soong_log_dir=self.tmp_soong_log_dir,
         )
         producer = mm.SdkDistProducer(
             subprocess_runner=subprocess_runner,

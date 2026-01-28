@@ -290,9 +290,16 @@ class SubprocessRunner:
 
     def run(self, *args, **kwargs):
         try:
-            print(f"Running {args} {kwargs}", flush=True)
+            print(
+                f"{datetime.datetime.now()}: Running {args} {kwargs}",
+                flush=True,
+            )
             return subprocess.run(
-                *args, check=True, stdout=self.stdout, stderr=self.stderr, **kwargs
+                *args,
+                check=True,
+                stdout=self.stdout,
+                stderr=self.stderr,
+                **kwargs,
             )
         except subprocess.CalledProcessError as e:
             sys.stdout.flush()
@@ -402,6 +409,9 @@ class SnapshotBuilder:
     # The OUT_DIR environment variable.
     out_dir: str
 
+    # The path to save the log files from soong.
+    soong_log_dir: str
+
     # The out/soong/mainline-sdks directory.
     mainline_sdks_dir: str = ""
 
@@ -423,7 +433,7 @@ class SnapshotBuilder:
             self.mainline_sdks_dir, f"{sdk_name}-{SDK_VERSION}.zip"
         )
 
-    def build_target_paths(self, build_release, target_paths):
+    def build_target_paths(self, build_release, target_paths, tag):
         # Extra environment variables to pass to the build process.
         extraEnv = {
             # TODO(ngeoffray): remove SOONG_ALLOW_MISSING_DEPENDENCIES, but
@@ -438,7 +448,9 @@ class SnapshotBuilder:
         # Set the format specifier, if needed.
         format_specifier = build_release.signature_format_specifier
         if format_specifier != "":
-            extraEnv["SOONG_SDK_SNAPSHOT_SIGNATURE_FORMAT_SPECIFIER"] = format_specifier
+            extraEnv["SOONG_SDK_SNAPSHOT_SIGNATURE_FORMAT_SPECIFIER"] = (
+                format_specifier
+            )
 
         # Unless explicitly specified in the calling environment set
         # TARGET_BUILD_VARIANT=user.
@@ -461,6 +473,13 @@ class SnapshotBuilder:
         env.update(extraEnv)
         self.subprocess_runner.run(cmd, env=env)
 
+        log_dir = os.path.join(self.soong_log_dir, build_release.name, tag)
+        os.makedirs(log_dir, exist_ok=True)
+        shutil.copy(os.path.join(self.out_dir, "build.trace.gz"), log_dir)
+        shutil.copy(os.path.join(self.out_dir, "soong.log"), log_dir)
+        shutil.copy(os.path.join(self.out_dir, "error.log"), log_dir)
+        shutil.copy(os.path.join(self.out_dir, "verbose.log.gz"), log_dir)
+
     def build_snapshots(self, build_release, modules):
         # Compute the paths to all the Soong generated sdk snapshot files
         # required by this script.
@@ -471,7 +490,7 @@ class SnapshotBuilder:
         ]
 
         if paths:
-            self.build_target_paths(build_release, paths)
+            self.build_target_paths(build_release, paths, "snapshots")
         return self.mainline_sdks_dir
 
     def build_snapshots_for_build_r(self, build_release, modules):
@@ -642,7 +661,7 @@ java_sdk_library_import {{
                 target_paths.extend(paths)
                 target_dict[sdk_info_file] = dict_item
         if target_paths:
-            self.build_target_paths(build_release, target_paths)
+            self.build_target_paths(build_release, target_paths, "sdk_scope")
         return target_dict
 
     def reformat_signature_file(self, signature_file):
@@ -884,7 +903,9 @@ class BuildRelease:
     # Must be a value suitable for passing to Metalava via the --format command
     # line option. If this is an empty string then the snapshot will use the
     # default value for the current build.
-    signature_format_specifier: str = "2.0:overloaded-method-order=source,add-additional-overrides=yes"
+    signature_format_specifier: str = (
+        "2.0:overloaded-method-order=source,add-additional-overrides=yes"
+    )
 
     # Whether the generated snapshots should include flagged APIs. Defaults to
     # false because flagged APIs are not suitable for use outside Android.
@@ -1856,7 +1877,9 @@ def apply_transformations(producer, tmp_dir, transformations, build_release):
         os.utime(path, (modified, modified))
 
 
-def create_producer(tool_path, metalava_path, skip_allowed_deps_check):
+def create_producer(
+    tool_path, metalava_path, skip_allowed_deps_check, soong_log_path
+):
     # Variables initialized from environment variables that are set by the
     # calling mainline_modules_sdks.sh.
     out_dir = os.environ["OUT_DIR"]
@@ -1875,6 +1898,7 @@ def create_producer(tool_path, metalava_path, skip_allowed_deps_check):
         metalava_path=str(metalava_path),
         subprocess_runner=subprocess_runner,
         out_dir=out_dir,
+        soong_log_dir=os.path.join(dist_dir, soong_log_path),
         skip_allowed_deps_check=skip_allowed_deps_check,
     )
     return SdkDistProducer(
@@ -1988,6 +2012,11 @@ def main(args):
         action="store_true",
         help="Skip apex-allowed-deps-check.",
     )
+    args_parser.add_argument(
+        "--soong-log-path",
+        help="The path in the dist dir to store soong log files.",
+        default="logs/soong_log",
+    )
     args = args_parser.parse_args(args)
 
     build_releases = ALL_BUILD_RELEASES
@@ -2013,6 +2042,7 @@ def main(args):
         args.tool_path,
         args.metalava_path,
         args.skip_allowed_deps_check,
+        args.soong_log_path,
     )
     producer.dist_generate_sdk_supported_modules_file(modules)
     producer.generate_mainline_modules_info_file(
