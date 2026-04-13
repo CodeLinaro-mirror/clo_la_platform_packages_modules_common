@@ -1271,6 +1271,21 @@ class BundledMainlineModule(MainlineModule):
         return []
 
 
+@functools.lru_cache(maxsize=None)
+def is_flag_enabled(flag_name):
+    try:
+        command = f"source build/envsetup.sh >/dev/null && get_build_var {flag_name}"
+        result = subprocess.run(
+            ["bash", "-c", command],
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip() == "true"
+    except Exception as e:
+        print(f"Error checking if flag '{flag_name}' is enabled: {e}")
+        return False
+
+
 # List of mainline modules.
 MAINLINE_MODULES = [
     MainlineModule(
