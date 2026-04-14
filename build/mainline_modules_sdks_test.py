@@ -874,5 +874,21 @@ four
  7
 """)
 
+class TestFilterModulesByFlag(unittest.TestCase):
+
+    def test_filter_modules_by_flag(self):
+        m1 = mm.MainlineModule(apex="m1", sdks=[], first_release=mm.LATEST)
+        m2 = mm.MainlineModule(apex="m2", sdks=[], first_release=mm.LATEST, flag="FLAG_OFF")
+        m3 = mm.MainlineModule(apex="m3", sdks=[], first_release=mm.LATEST, flag="FLAG_ON")
+        modules = [m1, m2, m3]
+
+        def fake_is_flag_enabled(flag_name):
+            return flag_name == "FLAG_ON"
+
+        with mock.patch("mainline_modules_sdks.is_flag_enabled", side_effect=fake_is_flag_enabled):
+            filtered = mm.filter_modules_by_flag(modules)
+            self.assertEqual(filtered, [m1, m3])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

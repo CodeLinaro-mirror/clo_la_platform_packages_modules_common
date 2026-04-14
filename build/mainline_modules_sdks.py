@@ -1192,6 +1192,10 @@ class MainlineModule:
     # packages/modules/common/proto/sdk.proto.
     module_proto_key: str = ""
 
+    # The name of the flag that controls whether this module is enabled.
+    # If not set, the module is always enabled.
+    flag: typing.Optional[str] = None
+
     def __post_init__(self):
         # If short_name is not set then set it to the last component of the apex
         # name.
@@ -1985,6 +1989,11 @@ def filter_modules(modules, target_build_apps):
     return modules
 
 
+def filter_modules_by_flag(modules):
+    """Filters out modules that are behind a feature flag which is not enabled."""
+    return [m for m in modules if not m.flag or is_flag_enabled(m.flag)]
+
+
 def main(args):
     """Program entry point."""
     if not os.path.exists("build/make/core/Makefile"):
@@ -2047,6 +2056,8 @@ def main(args):
     modules = filter_modules(
         MAINLINE_MODULES + BUNDLED_MAINLINE_MODULES, target_build_apps
     )
+
+    modules = filter_modules_by_flag(modules)
 
     # Also build the platform Mainline SDKs either if no specific modules are
     # requested or if --build-platform-sdks-for-mainline is given.
