@@ -473,12 +473,52 @@ class SnapshotBuilder:
         env.update(extraEnv)
         self.subprocess_runner.run(cmd, env=env)
 
+        if build_release.name in ["Baklava", "Baklava-1"] and tag == "snapshots":
+            for path in target_paths:
+                if os.path.basename(path).startswith("tethering-module-sdk"):
+                    self.fix_tethering_dependency(path)
+
         log_dir = os.path.join(self.soong_log_dir, build_release.name, tag)
         os.makedirs(log_dir, exist_ok=True)
         shutil.copy(os.path.join(self.out_dir, "build.trace.gz"), log_dir)
         shutil.copy(os.path.join(self.out_dir, "soong.log"), log_dir)
         shutil.copy(os.path.join(self.out_dir, "error.log"), log_dir)
         shutil.copy(os.path.join(self.out_dir, "verbose.log.gz"), log_dir)
+
+    def fix_tethering_dependency(self, path):
+        """Removes the telephonycore entry from Android.bp in tethering.
+
+        This method is a hack to remove telephonycore dependency from Android.bp file in
+        tethering module for Baklava and Baklava-1 build releases only.
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            print(f"    extracting {path} to fix tethering dependency")
+            self.subprocess_runner.run(["unzip", "-q", path, "-d", tmp_dir])
+
+            bp_path = os.path.join(tmp_dir, "Android.bp")
+            if os.path.exists(bp_path):
+                with open(bp_path, "r", encoding="utf8") as f:
+                    content = f.read()
+
+                # Removal of the specific entry
+                pattern = r'\s*{\s*apex:\s*"com\.android\.telephonycore",\s*module:\s*"com\.android\.telephony-bootclasspath-fragment",\s*},'
+                new_content = re.sub(pattern, "", content)
+
+                if new_content != content:
+                    print(f"    fixing tethering dependency in {bp_path}")
+                    with open(bp_path, "w", encoding="utf8") as f:
+                        f.write(new_content)
+
+                    # Re-create the zip file replacing the old one
+                    os.remove(path)
+                    self.subprocess_runner.run(
+                        ["zip", "-rqy", os.path.abspath(path), "."], cwd=tmp_dir
+                    )
+                else:
+                    sys.exit(
+                        f"Error: TelephonyCore module dependency does not exist in "
+                        f"Tethering module's Android.bp in {path}"
+                    )
 
     def build_snapshots(self, build_release, modules):
         # Compute the paths to all the Soong generated sdk snapshot files
