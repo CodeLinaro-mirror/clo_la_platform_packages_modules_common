@@ -809,6 +809,34 @@ class TestAndroidBpTransformations(unittest.TestCase):
         transformations = module.transformations(mm.Tiramisu, mm.Sdk)
         self.apply_transformations(src, transformations, mm.Tiramisu, expected)
 
+    def test_tethering_telephony_remover(self):
+        """Tests TetheringTelephonyDependencyRemover for Baklava releases."""
+        src = read_test_data("tethering_Android.bp.input")
+        expected_removed = read_test_data("tethering_baklava_Android.bp.expected")
+
+        module = MAINLINE_MODULES_BY_APEX["com.android.tethering"]
+
+        # 1. Test Baklava - should remove telephonycore
+        transformations = module.transformations(mm.Baklava, mm.Sdk)
+        self.apply_transformations(src, transformations, mm.Baklava, expected_removed)
+
+        # 2. Test Baklava-1 - should remove telephonycore
+        transformations = module.transformations(mm.Baklava_1, mm.Sdk)
+        self.apply_transformations(src, transformations, mm.Baklava_1, expected_removed)
+
+        # 3. Test VanillaIceCream - should remain UNCHANGED (logic is release-gated)
+        transformations = module.transformations(mm.VanillaIceCream, mm.Sdk)
+        self.apply_transformations(src, transformations, mm.VanillaIceCream, src)
+
+        # 4. Test LATEST - should remain UNCHANGED
+        transformations = module.transformations(mm.LATEST, mm.Sdk)
+        self.apply_transformations(src, transformations, mm.LATEST, src)
+
+        # 5. Test error case (missing entry on Baklava)
+        # Use the expected_removed as input, which doesn't have the telephony entry
+        with self.assertRaises(SystemExit):
+            self.apply_transformations(expected_removed, transformations, mm.Baklava, "")
+
 
 class TestFilterModules(unittest.TestCase):
 
