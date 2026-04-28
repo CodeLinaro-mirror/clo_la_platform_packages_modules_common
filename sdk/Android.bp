@@ -200,13 +200,16 @@ filegroup_defaults {
     defaults_visibility: ["//visibility:public"],
 }
 
+APEX_LOWEST_MIN_SDK_VERSION = "31"
+
+java_defaults {
+    name: "mainline-module-lowest-min-sdk-version",
+    min_sdk_version: APEX_LOWEST_MIN_SDK_VERSION,
+    defaults_visibility: ["//visibility:public"],
+}
+
 // These apex_defaults serve as a common place to add properties which should
 // affect all mainline modules.
-
-APEX_LOWEST_MIN_SDK_VERSION = select(release_flag("RELEASE_DEPRECATE_MAINLINE_R_SUPPORT"), {
-    true: "31",
-    default: "30",
-})
 
 DCLA_MIN_SDK_VERSION = "31"
 
