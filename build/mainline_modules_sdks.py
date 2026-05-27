@@ -494,7 +494,6 @@ class SnapshotBuilder:
             "--soong-only",
             f"TARGET_BUILD_VARIANT={target_build_variant}",
             "TARGET_PRODUCT=mainline_sdk",
-            "MODULE_BUILD_FROM_SOURCE=true",
             # Make sure that metalava is built.
             "metalava",
         ] + target_paths
