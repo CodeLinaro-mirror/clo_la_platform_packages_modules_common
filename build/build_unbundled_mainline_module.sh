@@ -67,7 +67,6 @@ readonly -a DEFAULT_MODULES=(
   DocumentsUI
   ExtServices-tplus
   NetworkStack
-  NetworkStackNext
   PermissionController
 )
 
@@ -115,7 +114,6 @@ function init() {
   declare -grx TARGET_BUILD_TYPE="${TARGET_BUILD_TYPE:-release}"
   declare -grx TARGET_BUILD_VARIANT="${TARGET_BUILD_VARIANT:-user}"
   declare -grx TARGET_PRODUCT="${product}"
-  declare -grx BUILD_PRE_S_APEX="${BUILD_PRE_S_APEX:-false}"
 
   # This script cannot handle compressed apexes
   declare -grx OVERRIDE_PRODUCT_COMPRESSED_APEX=false

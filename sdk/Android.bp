@@ -17,9 +17,27 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
+// Defaults common to all sources that contribute to the Android API.
+java_defaults {
+    name: "android-api-contributor-defaults",
+
+    defaults_visibility: [
+        "//visibility:public",
+    ],
+
+    errorprone: {
+        javacflags: [
+            "-Xep:NotJavadoc:ERROR",
+        ],
+    },
+}
+
 // Defaults common to all mainline module java_sdk_library instances.
 java_defaults {
     name: "framework-module-common-defaults",
+    defaults: [
+        "android-api-contributor-defaults",
+    ],
 
     // Use the source of annotations that affect metalava doc generation, since
     // the relevant generation instructions are themselves in javadoc, which is
@@ -73,8 +91,16 @@ java_defaults {
     droiddoc_options: [
         "--error UnhiddenSystemApi",
         "--error UnflaggedApi",
-        "--error-when-new FlaggedApiLiteral",
+        "--error FlaggedApiLiteral",
         "--hide CallbackInterface",
+
+        // Hide UnresolvedLink in mainline modules as it is possible, due to
+        // dependency cycles between modules and the platform, that they are
+        // referencing parts of the API that are available when building the
+        // module. Any actual issues will be detected and reported when
+        // building the framework-doc-*stubs,
+        "--hide UnresolvedLink",
+
         "--enhance-documentation",
     ],
 
@@ -104,7 +130,10 @@ java_defaults {
 // non_updatable_modules list in frameworks/base/api/api.go
 java_defaults {
     name: "non-updatable-framework-module-defaults",
-    defaults: ["framework-module-common-defaults"],
+    defaults: [
+        "boot-classpath-module-optimize-defaults",
+        "framework-module-common-defaults",
+    ],
 
     system: {
         enabled: true,
@@ -130,7 +159,10 @@ java_defaults {
 // Defaults for mainline module provided java_sdk_library instances.
 java_defaults {
     name: "framework-module-defaults",
-    defaults: ["framework-module-common-defaults"],
+    defaults: [
+        "boot-classpath-module-optimize-defaults",
+        "framework-module-common-defaults",
+    ],
     sdk_version: "module_current",
 
     system: {
@@ -168,10 +200,17 @@ filegroup_defaults {
     defaults_visibility: ["//visibility:public"],
 }
 
+APEX_LOWEST_MIN_SDK_VERSION = "31"
+
+java_defaults {
+    name: "mainline-module-lowest-min-sdk-version",
+    min_sdk_version: APEX_LOWEST_MIN_SDK_VERSION,
+    defaults_visibility: ["//visibility:public"],
+}
+
 // These apex_defaults serve as a common place to add properties which should
 // affect all mainline modules.
 
-APEX_LOWEST_MIN_SDK_VERSION = "30"
 DCLA_MIN_SDK_VERSION = "31"
 
 apex_defaults {
@@ -218,7 +257,7 @@ library_linking_strategy_apex_defaults {
 apex_defaults {
     name: "r-launched-apex-module",
     defaults: ["any-launched-apex-modules"],
-    min_sdk_version: "30",
+    min_sdk_version: APEX_LOWEST_MIN_SDK_VERSION,
     defaults_visibility: ["//visibility:public"],
 }
 

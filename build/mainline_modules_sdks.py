@@ -18,7 +18,11 @@
 If the environment variable TARGET_BUILD_APPS is nonempty then only the SDKs for
 the APEXes in it are built, otherwise all configured SDKs are built.
 """
+
+# Formatted using: pyformat -s 4 --force_quote_type double -i build/mainline_modules_sdks.py
+
 import argparse
+from collections import defaultdict
 import dataclasses
 import datetime
 import difflib
@@ -34,7 +38,6 @@ import subprocess
 import sys
 import tempfile
 import typing
-from collections import defaultdict
 from typing import Callable, List
 import zipfile
 
@@ -60,6 +63,7 @@ COPYRIGHT_BOILERPLATE = """
 @dataclasses.dataclass(frozen=True)
 class ConfigVar:
     """Represents a Soong configuration variable"""
+
     # The config variable namespace, e.g. ANDROID.
     namespace: str
 
@@ -249,6 +253,7 @@ class UseSourceConfigVarTransformation(SoongConfigVarTransformation):
         file.truncate()
         file.write("\n".join(lines) + "\n")
 
+
 # Removes any lines containing prefer
 @dataclasses.dataclass(frozen=True)
 class UseNoPreferPropertyTransformation(SoongConfigVarTransformation):
@@ -265,6 +270,37 @@ class UseNoPreferPropertyTransformation(SoongConfigVarTransformation):
         file.seek(0)
         file.truncate()
         file.write("\n".join(lines) + "\n")
+
+
+@dataclasses.dataclass(frozen=True)
+class TetheringTelephonyDependencyRemover(FileTransformation):
+    """Removes the telephonycore entry from Android.bp in tethering.
+
+    This is a hack to remove telephonycore dependency from Android.bp file in
+    tethering module for Baklava and Baklava-1 build releases only.
+    """
+
+    def _apply_transformation(self, producer, file, build_release):
+        if build_release.name not in ["Baklava", "Baklava-1"]:
+            return
+
+        content = file.read()
+
+        # Removal of the specific entry
+        pattern = r'\s*\n\s*{\s*apex:\s*"com\.android\.telephonycore",\s*module:\s*"com\.android\.telephony-bootclasspath-fragment",\s*},'
+        new_content = re.sub(pattern, "", content)
+
+        if new_content != content:
+            print(f"    fixing tethering dependency in {self.path}")
+            file.seek(0)
+            file.truncate()
+            file.write(new_content)
+        else:
+            sys.exit(
+                f"Error: TelephonyCore module dependency does not exist in "
+                f"Tethering module's Android.bp"
+            )
+
 
 @dataclasses.dataclass()
 class SubprocessRunner:
@@ -283,13 +319,32 @@ class SubprocessRunner:
     stderr: io.TextIOBase = sys.stderr
 
     def run(self, *args, **kwargs):
-        return subprocess.run(
-            *args, check=True, stdout=self.stdout, stderr=self.stderr, **kwargs)
+        try:
+            print(
+                f"{datetime.datetime.now()}: Running {args} {kwargs}",
+                flush=True,
+            )
+            return subprocess.run(
+                *args,
+                check=True,
+                stdout=self.stdout,
+                stderr=self.stderr,
+                **kwargs,
+            )
+        except subprocess.CalledProcessError as e:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            raise e
 
 
 def unified_diff(a, b, label_a, label_b):
-    diff = difflib.unified_diff(a.splitlines(keepends=True), b.splitlines(keepends=True), fromfile=label_a, tofile=label_b)
-    return ''.join(diff)
+    diff = difflib.unified_diff(
+        a.splitlines(keepends=True),
+        b.splitlines(keepends=True),
+        fromfile=label_a,
+        tofile=label_b,
+    )
+    return "".join(diff)
 
 
 def sdk_snapshot_zip_file(snapshots_dir, sdk_name):
@@ -309,16 +364,18 @@ def sdk_snapshot_api_diff_file(snapshots_dir, sdk_name):
 
 def sdk_snapshot_gantry_metadata_json_file(snapshots_dir, sdk_name):
     """Get the path to the sdk snapshot gantry metadata json file."""
-    return os.path.join(snapshots_dir,
-                        f"{sdk_name}-{SDK_VERSION}-gantry-metadata.json")
+    return os.path.join(
+        snapshots_dir, f"{sdk_name}-{SDK_VERSION}-gantry-metadata.json"
+    )
 
 
 # The default time to use in zip entries. Ideally, this should be the same as is
 # used by soong_zip and ziptime but there is no strict need for that to be the
 # case. What matters is this is a fixed time so that the contents of zip files
 # created by this script do not depend on when it is run, only the inputs.
-default_zip_time = datetime.datetime(2008, 1, 1, 0, 0, 0, 0,
-                                     datetime.timezone.utc)
+default_zip_time = datetime.datetime(
+    2008, 1, 1, 0, 0, 0, 0, datetime.timezone.utc
+)
 
 
 # set the timestamps of the paths to the default_zip_time.
@@ -373,28 +430,40 @@ class SnapshotBuilder:
     # The path to this tool.
     tool_path: str
 
+    # The path to metalava.
+    metalava_path: str
+
     # Used to run subprocesses for building snapshots.
     subprocess_runner: SubprocessRunner
 
     # The OUT_DIR environment variable.
     out_dir: str
 
+    # The path to save the log files from soong.
+    soong_log_dir: str
+
     # The out/soong/mainline-sdks directory.
     mainline_sdks_dir: str = ""
+
+    # TODO(b/157465465): Remove skip_allowed_deps_check once there's been enough
+    # time showing that no art-master build is relying on it. The art-master
+    # build command was updated in cl/819259439.
 
     # True if apex-allowed-deps-check is to be skipped.
     skip_allowed_deps_check: bool = False
 
     def __post_init__(self):
-        self.mainline_sdks_dir = os.path.join(self.out_dir,
-                                              "soong/mainline-sdks")
+        self.mainline_sdks_dir = os.path.join(
+            self.out_dir, "soong/mainline-sdks"
+        )
 
     def get_sdk_path(self, sdk_name):
         """Get the path to the sdk snapshot zip file produced by soong"""
-        return os.path.join(self.mainline_sdks_dir,
-                            f"{sdk_name}-{SDK_VERSION}.zip")
+        return os.path.join(
+            self.mainline_sdks_dir, f"{sdk_name}-{SDK_VERSION}.zip"
+        )
 
-    def build_target_paths(self, build_release, target_paths):
+    def build_target_paths(self, build_release, target_paths, tag):
         # Extra environment variables to pass to the build process.
         extraEnv = {
             # TODO(ngeoffray): remove SOONG_ALLOW_MISSING_DEPENDENCIES, but
@@ -405,6 +474,13 @@ class SnapshotBuilder:
             "SOONG_SDK_SNAPSHOT_USE_SRCJAR": "true",
         }
         extraEnv.update(build_release.soong_env)
+
+        # Set the format specifier, if needed.
+        format_specifier = build_release.signature_format_specifier
+        if format_specifier != "":
+            extraEnv["SOONG_SDK_SNAPSHOT_SIGNATURE_FORMAT_SPECIFIER"] = (
+                format_specifier
+            )
 
         # Unless explicitly specified in the calling environment set
         # TARGET_BUILD_VARIANT=user.
@@ -419,13 +495,20 @@ class SnapshotBuilder:
             f"TARGET_BUILD_VARIANT={target_build_variant}",
             "TARGET_PRODUCT=mainline_sdk",
             "MODULE_BUILD_FROM_SOURCE=true",
+            # Make sure that metalava is built.
+            "metalava",
         ] + target_paths
-        if not self.skip_allowed_deps_check:
-            cmd += ["apex-allowed-deps-check"]
         print_command(extraEnv, cmd)
         env = os.environ.copy()
         env.update(extraEnv)
         self.subprocess_runner.run(cmd, env=env)
+
+        log_dir = os.path.join(self.soong_log_dir, build_release.name, tag)
+        os.makedirs(log_dir, exist_ok=True)
+        shutil.copy(os.path.join(self.out_dir, "build.trace.gz"), log_dir)
+        shutil.copy(os.path.join(self.out_dir, "soong.log"), log_dir)
+        shutil.copy(os.path.join(self.out_dir, "error.log"), log_dir)
+        shutil.copy(os.path.join(self.out_dir, "verbose.log.gz"), log_dir)
 
     def build_snapshots(self, build_release, modules):
         # Compute the paths to all the Soong generated sdk snapshot files
@@ -437,108 +520,15 @@ class SnapshotBuilder:
         ]
 
         if paths:
-            self.build_target_paths(build_release, paths)
+            self.build_target_paths(build_release, paths, "snapshots")
         return self.mainline_sdks_dir
-
-    def build_snapshots_for_build_r(self, build_release, modules):
-        # Build the snapshots as standard.
-        snapshot_dir = self.build_snapshots(build_release, modules)
-
-        # Each module will extract needed files from the original snapshot zip
-        # file and then use that to create a replacement zip file.
-        r_snapshot_dir = os.path.join(snapshot_dir, "for-R-build")
-        shutil.rmtree(r_snapshot_dir, ignore_errors=True)
-
-        build_number_file = os.path.join(self.out_dir, "soong/build_number.txt")
-
-        for module in modules:
-            apex = module.apex
-            dest_dir = os.path.join(r_snapshot_dir, apex)
-            os.makedirs(dest_dir, exist_ok=True)
-
-            # Write the bp file in the sdk_library sub-directory rather than the
-            # root of the zip file as it will be unpacked in a directory that
-            # already contains an Android.bp file that defines the corresponding
-            # apex_set.
-            bp_file = os.path.join(dest_dir, "sdk_library/Android.bp")
-            os.makedirs(os.path.dirname(bp_file), exist_ok=True)
-
-            # The first sdk in the list is the name to use.
-            sdk_name = module.sdks[0]
-
-            with open(bp_file, "w", encoding="utf8") as bp:
-                bp.write("// DO NOT EDIT. Auto-generated by the following:\n")
-                bp.write(f"//     {self.tool_path}\n")
-                bp.write(COPYRIGHT_BOILERPLATE)
-                aosp_apex = google_to_aosp_name(apex)
-
-                for library in module.for_r_build.sdk_libraries:
-                    module_name = library.name
-                    shared_library = str(library.shared_library).lower()
-                    sdk_file = sdk_snapshot_zip_file(snapshot_dir, sdk_name)
-                    extract_matching_files_from_zip(
-                        sdk_file, dest_dir,
-                        sdk_library_files_pattern(
-                            scope_pattern=r"(public|system|module-lib)",
-                            name_pattern=fr"({module_name}(-removed|-stubs)?)"))
-
-                    available_apexes = [f'"{aosp_apex}"']
-                    if aosp_apex != "com.android.tethering":
-                        available_apexes.append(f'"test_{aosp_apex}"')
-                    apex_available = ",\n        ".join(available_apexes)
-
-                    bp.write(f"""
-java_sdk_library_import {{
-    name: "{module_name}",
-    owner: "google",
-    prefer: true,
-    shared_library: {shared_library},
-    apex_available: [
-        {apex_available},
-    ],
-    public: {{
-        jars: ["public/{module_name}-stubs.jar"],
-        current_api: "public/{module_name}.txt",
-        removed_api: "public/{module_name}-removed.txt",
-        sdk_version: "module_current",
-    }},
-    system: {{
-        jars: ["system/{module_name}-stubs.jar"],
-        current_api: "system/{module_name}.txt",
-        removed_api: "system/{module_name}-removed.txt",
-        sdk_version: "module_current",
-    }},
-    module_lib: {{
-        jars: ["module-lib/{module_name}-stubs.jar"],
-        current_api: "module-lib/{module_name}.txt",
-        removed_api: "module-lib/{module_name}-removed.txt",
-        sdk_version: "module_current",
-    }},
-}}
-""")
-
-                # Copy the build_number.txt file into the snapshot.
-                snapshot_build_number_file = os.path.join(
-                    dest_dir, "snapshot-creation-build-number.txt")
-                shutil.copy(build_number_file, snapshot_build_number_file)
-
-            # Make sure that all the paths being added to the zip file have a
-            # fixed timestamp so that the contents of the zip file do not depend
-            # on when this script is run, only the inputs.
-            for root, dirs, files in os.walk(dest_dir):
-                set_default_timestamp(root, dirs)
-                set_default_timestamp(root, files)
-
-            # Now zip up the files into a snapshot zip file.
-            base_file = os.path.join(r_snapshot_dir, sdk_name + "-current")
-            shutil.make_archive(base_file, "zip", dest_dir)
-
-        return r_snapshot_dir
 
     @staticmethod
     def does_sdk_library_support_latest_api(sdk_library):
-        if sdk_library == "conscrypt.module.platform.api" or \
-            sdk_library == "conscrypt.module.intra.core.api":
+        if (
+            sdk_library == "conscrypt.module.platform.api"
+            or sdk_library == "conscrypt.module.intra.core.api"
+        ):
             return False
         return True
 
@@ -562,17 +552,25 @@ java_sdk_library_import {{
                 scope_json = jsonItem["scopes"][scope]
                 target_dict[sdk_library][scope] = {}
                 target_list = [
-                    "current_api", "latest_api", "removed_api",
-                    "latest_removed_api"
+                    "current_api",
+                    "latest_api",
+                    "removed_api",
+                    "latest_removed_api",
                 ]
                 for target in target_list:
                     target_dict[sdk_library][scope][target] = scope_json[target]
                 target_paths.append(scope_json["latest_api"])
                 target_paths.append(scope_json["latest_removed_api"])
-                target_paths.append(scope_json["latest_api"]
-                    .replace(".latest", ".latest.extension_version"))
-                target_paths.append(scope_json["latest_removed_api"]
-                    .replace(".latest", ".latest.extension_version"))
+                target_paths.append(
+                    scope_json["latest_api"].replace(
+                        ".latest", ".latest.extension_version"
+                    )
+                )
+                target_paths.append(
+                    scope_json["latest_removed_api"].replace(
+                        ".latest", ".latest.extension_version"
+                    )
+                )
 
         return target_paths, target_dict
 
@@ -587,31 +585,67 @@ java_sdk_library_import {{
                 if not sdk_type.providesApis:
                     continue
 
-                sdk_info_file = sdk_snapshot_info_file(self.mainline_sdks_dir,
-                                                       sdk)
+                sdk_info_file = sdk_snapshot_info_file(
+                    self.mainline_sdks_dir, sdk
+                )
                 paths, dict_item = self.latest_api_file_targets(sdk_info_file)
                 target_paths.extend(paths)
                 target_dict[sdk_info_file] = dict_item
         if target_paths:
-            self.build_target_paths(build_release, target_paths)
+            self.build_target_paths(build_release, target_paths, "sdk_scope")
         return target_dict
 
-    def appendDiffToFile(self, file_object, sdk_zip_file, current_api,
-                         latest_api, snapshots_dir):
+    def reformat_signature_file(self, signature_file):
+        """Reformat `signature_file` to a standard format.
+
+        Avoids changes in format being recorded as API changes.
+        """
+        reformatted_signature_file = f"{signature_file}.reformatted"
+        self.subprocess_runner.run(
+            [
+                self.metalava_path,
+                "signature-cat",
+                "--format",
+                # Use 6.0 as that is the latest most consistent format version
+                # that is currently supported.
+                "6.0",
+                "--format-defaults",
+                "add-additional-overrides=yes",
+                "--output-file",
+                reformatted_signature_file,
+                signature_file,
+            ],
+        )
+        return reformatted_signature_file
+
+    def appendDiffToFile(
+        self, file_object, sdk_zip_file, current_api, latest_api, snapshots_dir
+    ):
         """Extract current api and find its diff with the latest api."""
         with zipfile.ZipFile(sdk_zip_file, "r") as zipObj:
             extracted_current_api = zipObj.extract(
-                member=current_api, path=snapshots_dir)
-            with open(latest_api) as f:
+                member=current_api, path=snapshots_dir
+            )
+
+            # Reformat the signature files before comparison.
+            reformatted_latest_api = self.reformat_signature_file(latest_api)
+            reformatted_current_api = self.reformat_signature_file(
+                extracted_current_api
+            )
+
+            # Compare the reformatted files.
+            with open(reformatted_latest_api) as f:
                 a = f.read()
-            with open(extracted_current_api) as f:
+            with open(reformatted_current_api) as f:
                 b = f.read()
-            diff = unified_diff(a, b, latest_api, extracted_current_api)
+            diff = unified_diff(
+                a, b, reformatted_latest_api, reformatted_current_api
+            )
             file_object.write(diff)
 
-    def create_snapshot_gantry_metadata_and_api_diff(self, sdk, target_dict,
-                                                     snapshots_dir,
-                                                     module_extension_version):
+    def create_snapshot_gantry_metadata_and_api_diff(
+        self, sdk, target_dict, snapshots_dir, module_extension_version
+    ):
         """Creates gantry metadata and api diff files for each module sdk.
 
         For each module sdk, the scope targets are obtained for each java sdk
@@ -624,29 +658,39 @@ java_sdk_library_import {{
 
         gantry_metadata_dict = {}
         with open(
-                sdk_api_diff_file, "w",
-                encoding="utf8") as sdk_api_diff_file_object:
+            sdk_api_diff_file, "w", encoding="utf8"
+        ) as sdk_api_diff_file_object:
             last_finalized_version_set = set()
             for sdk_library in target_dict[sdk_info_file]:
                 for scope in target_dict[sdk_info_file][sdk_library]:
                     scope_json = target_dict[sdk_info_file][sdk_library][scope]
                     current_api = scope_json["current_api"]
                     latest_api = scope_json["latest_api"]
-                    self.appendDiffToFile(sdk_api_diff_file_object,
-                                          sdk_zip_file, current_api, latest_api,
-                                          snapshots_dir)
+                    self.appendDiffToFile(
+                        sdk_api_diff_file_object,
+                        sdk_zip_file,
+                        current_api,
+                        latest_api,
+                        snapshots_dir,
+                    )
 
                     removed_api = scope_json["removed_api"]
                     latest_removed_api = scope_json["latest_removed_api"]
-                    self.appendDiffToFile(sdk_api_diff_file_object,
-                                          sdk_zip_file, removed_api,
-                                          latest_removed_api, snapshots_dir)
+                    self.appendDiffToFile(
+                        sdk_api_diff_file_object,
+                        sdk_zip_file,
+                        removed_api,
+                        latest_removed_api,
+                        snapshots_dir,
+                    )
 
                     def read_extension_version(target):
                         extension_target = target.replace(
-                            ".latest", ".latest.extension_version")
+                            ".latest", ".latest.extension_version"
+                        )
                         with open(
-                            extension_target, "r", encoding="utf8") as file:
+                            extension_target, "r", encoding="utf8"
+                        ) as file:
                             version = int(file.read())
                             # version equal to -1 means "not an extension version".
                             if version != -1:
@@ -662,40 +706,54 @@ java_sdk_library_import {{
                 gantry_metadata_dict["last_finalized_version"] = -1
             elif len(last_finalized_version_set) == 1:
                 # All java sdk library extension version match.
-                gantry_metadata_dict["last_finalized_version"] =\
+                gantry_metadata_dict["last_finalized_version"] = (
                     last_finalized_version_set.pop()
+                )
             else:
                 # Fail the build
                 raise ValueError(
-                    "Not all sdk libraries finalized with the same version.\n")
+                    "Not all sdk libraries finalized with the same version.\n"
+                )
 
         gantry_metadata_dict["api_diff_file"] = sdk_api_diff_file.rsplit(
-            "/", 1)[-1]
+            "/", 1
+        )[-1]
         gantry_metadata_dict["api_diff_file_size"] = os.path.getsize(
-            sdk_api_diff_file)
-        gantry_metadata_dict[
-            "module_extension_version"] = module_extension_version
+            sdk_api_diff_file
+        )
+        gantry_metadata_dict["module_extension_version"] = (
+            module_extension_version
+        )
         sdk_metadata_json_file = sdk_snapshot_gantry_metadata_json_file(
-            snapshots_dir, sdk)
+            snapshots_dir, sdk
+        )
 
         gantry_metadata_json_object = json.dumps(gantry_metadata_dict, indent=4)
-        with open(sdk_metadata_json_file,
-                  "w") as gantry_metadata_json_file_object:
+        with open(
+            sdk_metadata_json_file, "w"
+        ) as gantry_metadata_json_file_object:
             gantry_metadata_json_file_object.write(gantry_metadata_json_object)
 
-        if os.path.getsize(sdk_metadata_json_file) > 1048576: # 1 MB
+        if os.path.getsize(sdk_metadata_json_file) > 1048576:  # 1 MB
             raise ValueError("Metadata file size should not exceed 1 MB.\n")
 
     def get_module_extension_version(self):
         return int(
-            subprocess.run([
-                "build/soong/soong_ui.bash", "--dumpvar-mode",
-                "PLATFORM_SDK_EXTENSION_VERSION"
-            ],
-                           capture_output=True).stdout.decode("utf-8").strip())
+            subprocess.run(
+                [
+                    "build/soong/soong_ui.bash",
+                    "--dumpvar-mode",
+                    "PLATFORM_SDK_EXTENSION_VERSION",
+                ],
+                capture_output=True,
+            )
+            .stdout.decode("utf-8")
+            .strip()
+        )
 
-    def build_snapshot_gantry_metadata_and_api_diff(self, modules, target_dict,
-                                                    snapshots_dir):
+    def build_snapshot_gantry_metadata_and_api_diff(
+        self, modules, target_dict, snapshots_dir
+    ):
         """For each module sdk, create the metadata and api diff file."""
         module_extension_version = self.get_module_extension_version()
         for module in modules:
@@ -704,7 +762,8 @@ java_sdk_library_import {{
                 if not sdk_type.providesApis:
                     continue
                 self.create_snapshot_gantry_metadata_and_api_diff(
-                    sdk, target_dict, snapshots_dir, module_extension_version)
+                    sdk, target_dict, snapshots_dir, module_extension_version
+                )
 
 
 # The sdk version to build
@@ -745,7 +804,8 @@ class BuildRelease:
     # The function to call to create the snapshot in the dist, that covers
     # building and copying the snapshot into the dist.
     creator: Callable[
-        ["BuildRelease", "SdkDistProducer", List["MainlineModule"]], None]
+        ["BuildRelease", "SdkDistProducer", List["MainlineModule"]], None
+    ]
 
     # The sub-directory of dist/mainline-sdks into which the build release
     # specific snapshots will be copied.
@@ -766,8 +826,17 @@ class BuildRelease:
 
     # Whether this build release supports the Soong config boilerplate that is
     # used to control the prefer setting of modules via a Soong config variable.
-    preferHandling: PreferHandling = \
+    preferHandling: PreferHandling = (
         PreferHandling.USE_SOURCE_CONFIG_VAR_PROPERTY
+    )
+
+    # The format specifier to use when generating snapshots for this release.
+    # Must be a value suitable for passing to Metalava via the --format command
+    # line option. If this is an empty string then the snapshot will use the
+    # default value for the current build.
+    signature_format_specifier: str = (
+        "2.0:overloaded-method-order=source,add-additional-overrides=yes"
+    )
 
     # Whether the generated snapshots should include flagged APIs. Defaults to
     # false because flagged APIs are not suitable for use outside Android.
@@ -795,7 +864,8 @@ class BuildRelease:
                     # Set SOONG_SDK_SNAPSHOT_TARGET_BUILD_RELEASE to generate a
                     # snapshot suitable for a specific target build release.
                     "SOONG_SDK_SNAPSHOT_TARGET_BUILD_RELEASE": self.name,
-                })
+                },
+            )
 
     def __eq__(self, other):
         return self.ordinal == other.ordinal
@@ -804,29 +874,27 @@ class BuildRelease:
         return self.ordinal <= other.ordinal
 
 
-def create_no_dist_snapshot(_: BuildRelease, __: "SdkDistProducer",
-                            modules: List["MainlineModule"]):
+def create_no_dist_snapshot(
+    _: BuildRelease, __: "SdkDistProducer", modules: List["MainlineModule"]
+):
     """A place holder dist snapshot creation function that does nothing."""
     print(f"create_no_dist_snapshot for modules {[m.apex for m in modules]}")
 
 
-def create_dist_snapshot_for_r(build_release: BuildRelease,
-                               producer: "SdkDistProducer",
-                               modules: List["MainlineModule"]):
-    """Generate a snapshot suitable for use in an R build."""
-    producer.product_dist_for_build_r(build_release, modules)
-
-
-def create_sdk_snapshots_in_soong(build_release: BuildRelease,
-                                  producer: "SdkDistProducer",
-                                  modules: List["MainlineModule"]):
+def create_sdk_snapshots_in_soong(
+    build_release: BuildRelease,
+    producer: "SdkDistProducer",
+    modules: List["MainlineModule"],
+):
     """Builds sdks and populates the dist for unbundled modules."""
     producer.produce_unbundled_dist_for_build_release(build_release, modules)
 
 
-def create_latest_sdk_snapshots(build_release: BuildRelease,
-                                producer: "SdkDistProducer",
-                                modules: List["MainlineModule"]):
+def create_latest_sdk_snapshots(
+    build_release: BuildRelease,
+    producer: "SdkDistProducer",
+    modules: List["MainlineModule"],
+):
     """Builds and populates the latest release, including bundled modules."""
     producer.produce_unbundled_dist_for_build_release(build_release, modules)
     producer.produce_bundled_dist_for_build_release(build_release, modules)
@@ -841,8 +909,8 @@ Q = BuildRelease(
 )
 R = BuildRelease(
     name="R",
-    # Generate a simple snapshot for R.
-    creator=create_dist_snapshot_for_r,
+    # Mainline R support was deprecated in 2025.
+    creator=create_no_dist_snapshot,
     # By default a BuildRelease creates an environment to pass to Soong that
     # creates a release specific snapshot. However, Soong does not yet (and is
     # unlikely to) support building an sdk snapshot for R so create an empty
@@ -886,9 +954,6 @@ Baklava = BuildRelease(
     name="Baklava",
     # Generate a snapshot for this build release using Soong.
     creator=create_sdk_snapshots_in_soong,
-    # There are no build release specific environment variables to pass to
-    # Soong.
-    soong_env={},
     # Starting with V, setting `prefer|use_source_config_var` on soong modules
     # in prebuilts/module_sdk is not necessary.
     # prebuilts will be enabled using apex_contributions release build flags.
@@ -897,7 +962,22 @@ Baklava = BuildRelease(
 Baklava_1 = BuildRelease(
     name="Baklava-1",
     creator=create_sdk_snapshots_in_soong,
-    soong_env={},
+    soong_env={
+        # This release is a minor SDK bump and is simply a copy of Baklava since
+        # it isn't possible to target minor SDKs with `min_sdk_version` etc.
+        # Going forward we should try to avoid adding new build releases for
+        # minor SDK bumps.
+        "SOONG_SDK_SNAPSHOT_TARGET_BUILD_RELEASE": "Baklava",
+    },
+    preferHandling=PreferHandling.USE_NO_PREFER_PROPERTY,
+)
+CinnamonBun = BuildRelease(
+    name="CinnamonBun",
+    # Generate a snapshot for this build release using Soong.
+    creator=create_sdk_snapshots_in_soong,
+    # Starting with V, setting `prefer|use_source_config_var` on soong modules
+    # in prebuilts/module_sdk is not necessary.
+    # prebuilts will be enabled using apex_contributions release build flags.
     preferHandling=PreferHandling.USE_NO_PREFER_PROPERTY,
 )
 
@@ -908,14 +988,18 @@ Baklava_1 = BuildRelease(
 NEXT = BuildRelease(
     name="next",
     creator=create_latest_sdk_snapshots,
-    # There are no build release specific environment variables to pass to
-    # Soong.
-    soong_env={},
+    soong_env={
+        # "next" isn't a valid target build release, so override the default
+        # logic to set it from the name.
+        "SOONG_SDK_SNAPSHOT_TARGET_BUILD_RELEASE": "current",
+    },
     generate_gantry_metadata_and_api_diff=True,
     # Starting with V, setting `prefer|use_source_config_var` on soong modules
     # in prebuilts/module_sdk is not necessary.
     # prebuilts will be enabled using apex_contributions release build flags.
     preferHandling=PreferHandling.USE_NO_PREFER_PROPERTY,
+    # Use the default signature format for the current build.
+    signature_format_specifier="",
 )
 
 # The build release for the latest build supported by this build, i.e. the
@@ -923,9 +1007,11 @@ NEXT = BuildRelease(
 LATEST = BuildRelease(
     name="latest",
     creator=create_latest_sdk_snapshots,
-    # There are no build release specific environment variables to pass to
-    # Soong.
-    soong_env={},
+    soong_env={
+        # "latest" isn't a valid target build release, so override the default
+        # logic to set it from the name.
+        "SOONG_SDK_SNAPSHOT_TARGET_BUILD_RELEASE": "current",
+    },
     # Latest must include flagged APIs because it may be dropped into the main
     # Android branches.
     include_flagged_apis=True,
@@ -934,6 +1020,8 @@ LATEST = BuildRelease(
     # in prebuilts/module_sdk is not necessary.
     # prebuilts will be enabled using apex_contributions release build flags.
     preferHandling=PreferHandling.USE_NO_PREFER_PROPERTY,
+    # Use the default signature format for the current build.
+    signature_format_specifier="",
 )
 
 
@@ -949,21 +1037,13 @@ class SdkLibrary:
 
 
 @dataclasses.dataclass(frozen=True)
-class ForRBuild:
-    """Data structure needed for generating a snapshot for an R build."""
-
-    # The java_sdk_library modules to export to the r snapshot.
-    sdk_libraries: typing.List[SdkLibrary] = dataclasses.field(
-        default_factory=list)
-
-
-@dataclasses.dataclass(frozen=True)
 class MainlineModule:
     """Represents an unbundled mainline module.
 
     This is a module that is distributed as a prebuilt and intended to be
     updated with Mainline trains.
     """
+
     # The name of the apex.
     apex: str
 
@@ -984,8 +1064,6 @@ class MainlineModule:
         namespace="ANDROID",
         name="module_build_from_source",
     )
-
-    for_r_build: typing.Optional[ForRBuild] = None
 
     # The last release on which this module was optional.
     #
@@ -1024,6 +1102,10 @@ class MainlineModule:
     # packages/modules/common/proto/sdk.proto.
     module_proto_key: str = ""
 
+    # The name of the flag that controls whether this module is enabled.
+    # If not set, the module is always enabled.
+    flag: typing.Optional[str] = None
+
     def __post_init__(self):
         # If short_name is not set then set it to the last component of the apex
         # name.
@@ -1052,16 +1134,19 @@ class MainlineModule:
         prefer_handling = build_release.preferHandling
         if prefer_handling == PreferHandling.SOONG_CONFIG:
             sdk_type_prefix = sdk_type.configModuleTypePrefix
-            config_module_type_prefix = \
+            config_module_type_prefix = (
                 f"{self.short_name}{sdk_type_prefix}_prebuilt_"
+            )
             inserter = SoongConfigBoilerplateInserter(
                 "Android.bp",
                 configVar=config_var,
-                configModuleTypePrefix=config_module_type_prefix)
+                configModuleTypePrefix=config_module_type_prefix,
+            )
             transformations.append(inserter)
         elif prefer_handling == PreferHandling.USE_SOURCE_CONFIG_VAR_PROPERTY:
             transformation = UseSourceConfigVarTransformation(
-                "Android.bp", configVar=config_var)
+                "Android.bp", configVar=config_var
+            )
             transformations.append(transformation)
         elif prefer_handling == PreferHandling.USE_NO_PREFER_PROPERTY:
             transformation = UseNoPreferPropertyTransformation(
@@ -1098,6 +1183,21 @@ class BundledMainlineModule(MainlineModule):
         # sources are absent, so skip transformations and keep the default
         # `prefer: false`.
         return []
+
+
+@functools.lru_cache(maxsize=None)
+def is_flag_enabled(flag_name):
+    try:
+        command = f"source build/envsetup.sh >/dev/null && get_build_var {flag_name}"
+        result = subprocess.run(
+            ["bash", "-c", command],
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip() == "true"
+    except Exception as e:
+        print(f"Error checking if flag '{flag_name}' is enabled: {e}")
+        return False
 
 
 # List of mainline modules.
@@ -1154,10 +1254,6 @@ MAINLINE_MODULES = [
             "conscrypt-module-host-exports",
         ],
         first_release=Q,
-        # No conscrypt java_sdk_library modules are exported to the R snapshot.
-        # Conscrypt was updatable in R but the generate_ml_bundle.sh does not
-        # appear to generate a snapshot for it.
-        for_r_build=None,
         last_optional_release=LATEST,
         module_proto_key="CONSCRYPT",
     ),
@@ -1188,12 +1284,6 @@ MAINLINE_MODULES = [
         apex="com.android.ipsec",
         sdks=["ipsec-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(
-                name="android.net.ipsec.ike",
-                shared_library=True,
-            ),
-        ]),
         last_optional_release=LATEST,
         module_proto_key="IPSEC",
     ),
@@ -1201,9 +1291,6 @@ MAINLINE_MODULES = [
         apex="com.android.media",
         sdks=["media-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-media"),
-        ]),
         last_optional_release=LATEST,
         module_proto_key="MEDIA",
     ),
@@ -1211,9 +1298,6 @@ MAINLINE_MODULES = [
         apex="com.android.mediaprovider",
         sdks=["mediaprovider-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-mediaprovider"),
-        ]),
         # MP is a mandatory mainline module but in some cases (b/294190883) this
         # needs to be optional for Android Go on T. GTS tests might be needed to
         # to check the specific condition mentioned in the bug.
@@ -1239,12 +1323,6 @@ MAINLINE_MODULES = [
         apex="com.android.permission",
         sdks=["permission-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-permission"),
-            # framework-permission-s is not needed on R as it contains classes
-            # that are provided in R by non-updatable parts of the
-            # bootclasspath.
-        ]),
         # Although Permission is not, and has never been, optional for GMS
         # capable devices it does need to be treated as optional at build time
         # when building non-GMS devices.
@@ -1282,9 +1360,6 @@ MAINLINE_MODULES = [
             "sdkextensions-host-exports",
         ],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-sdkextensions"),
-        ]),
         last_optional_release=LATEST,
         module_proto_key="SDK_EXTENSIONS",
     ),
@@ -1292,9 +1367,6 @@ MAINLINE_MODULES = [
         apex="com.android.os.statsd",
         sdks=["statsd-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-statsd"),
-        ]),
         last_optional_release=LATEST,
         module_proto_key="STATSD",
     ),
@@ -1309,11 +1381,18 @@ MAINLINE_MODULES = [
         apex="com.android.tethering",
         sdks=["tethering-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-tethering"),
-        ]),
         last_optional_release=LATEST,
+        additional_transformations=[
+            TetheringTelephonyDependencyRemover("Android.bp"),
+        ],
         module_proto_key="TETHERING",
+    ),
+    MainlineModule(
+        apex="com.android.uprobestats",
+        sdks=["uprobestats-module-sdk"],
+        first_release=Baklava,
+        last_optional_release=LATEST,
+        module_proto_key="",
     ),
     MainlineModule(
         apex="com.android.uwb",
@@ -1324,12 +1403,16 @@ MAINLINE_MODULES = [
         module_proto_key="",
     ),
     MainlineModule(
+        apex="com.android.webapp",
+        sdks=["webapp-module-sdk"],
+        first_release=CinnamonBun,
+        last_optional_release=LATEST,
+        module_proto_key="",
+    ),
+    MainlineModule(
         apex="com.android.wifi",
         sdks=["wifi-module-sdk"],
         first_release=R,
-        for_r_build=ForRBuild(sdk_libraries=[
-            SdkLibrary(name="framework-wifi"),
-        ]),
         # Wifi has always been and is still optional.
         last_optional_release=LATEST,
         module_proto_key="",
@@ -1409,8 +1492,9 @@ class SdkDistProducer:
 
     def __post_init__(self):
         self.mainline_sdks_dir = os.path.join(self.dist_dir, "mainline-sdks")
-        self.bundled_mainline_sdks_dir = os.path.join(self.dist_dir,
-                                                      "bundled-mainline-sdks")
+        self.bundled_mainline_sdks_dir = os.path.join(
+            self.dist_dir, "bundled-mainline-sdks"
+        )
 
     def prepare(self):
         pass
@@ -1432,31 +1516,24 @@ class SdkDistProducer:
                 m for m in modules if m.is_required_for(build_release)
             ]
             if filtered_modules:
-                print(f"Building SDK snapshots for {build_release.name}"
-                      f" build release")
+                print(
+                    f"Building SDK snapshots for {build_release.name}"
+                    " build release"
+                )
                 build_release.creator(build_release, self, filtered_modules)
-
-    def product_dist_for_build_r(self, build_release, modules):
-        # Although we only need a subset of the files that a java_sdk_library
-        # adds to an sdk snapshot generating the whole snapshot is the simplest
-        # way to ensure that all the necessary files are produced.
-
-        # Filter out any modules that do not provide sdk for R.
-        modules = [m for m in modules if m.for_r_build]
-
-        snapshot_dir = self.snapshot_builder.build_snapshots_for_build_r(
-            build_release, modules)
-        self.populate_unbundled_dist(build_release, modules, snapshot_dir)
 
     def produce_unbundled_dist_for_build_release(self, build_release, modules):
         modules = [m for m in modules if not m.is_bundled()]
         snapshots_dir = self.snapshot_builder.build_snapshots(
-            build_release, modules)
+            build_release, modules
+        )
         if build_release.generate_gantry_metadata_and_api_diff:
             target_dict = self.snapshot_builder.build_sdk_scope_targets(
-                build_release, modules)
+                build_release, modules
+            )
             self.snapshot_builder.build_snapshot_gantry_metadata_and_api_diff(
-                modules, target_dict, snapshots_dir)
+                modules, target_dict, snapshots_dir
+            )
         self.populate_unbundled_dist(build_release, modules, snapshots_dir)
         return snapshots_dir
 
@@ -1464,11 +1541,13 @@ class SdkDistProducer:
         modules = [m for m in modules if m.is_bundled()]
         if modules:
             snapshots_dir = self.snapshot_builder.build_snapshots(
-                build_release, modules)
+                build_release, modules
+            )
             self.populate_bundled_dist(build_release, modules, snapshots_dir)
 
-    def dist_sdk_snapshot_gantry_metadata_and_api_diff(self, sdk_dist_dir, sdk,
-                                                       module, snapshots_dir):
+    def dist_sdk_snapshot_gantry_metadata_and_api_diff(
+        self, sdk_dist_dir, sdk, module, snapshots_dir
+    ):
         """Copy the sdk snapshot api diff file to a dist directory."""
         sdk_type = sdk_type_from_name(sdk)
         if not sdk_type.providesApis:
@@ -1481,11 +1560,14 @@ class SdkDistProducer:
         shutil.copy(sdk_api_diff_path, sdk_dist_subdir)
 
         sdk_gantry_metadata_json_path = sdk_snapshot_gantry_metadata_json_file(
-            snapshots_dir, sdk)
+            snapshots_dir, sdk
+        )
         sdk_dist_gantry_metadata_json_path = os.path.join(
-            sdk_dist_module_subdir, "gantry-metadata.json")
-        shutil.copy(sdk_gantry_metadata_json_path,
-                    sdk_dist_gantry_metadata_json_path)
+            sdk_dist_module_subdir, "gantry-metadata.json"
+        )
+        shutil.copy(
+            sdk_gantry_metadata_json_path, sdk_dist_gantry_metadata_json_path
+        )
 
     def dist_generate_sdk_supported_modules_file(self, modules):
         sdk_modules_file = os.path.join(self.dist_dir, "sdk-modules.txt")
@@ -1519,26 +1601,31 @@ class SdkDistProducer:
             json.dump(mainline_modules_info_dict, file, indent=4)
 
     def populate_unbundled_dist(self, build_release, modules, snapshots_dir):
-        build_release_dist_dir = os.path.join(self.mainline_sdks_dir,
-                                              build_release.sub_dir)
+        build_release_dist_dir = os.path.join(
+            self.mainline_sdks_dir, build_release.sub_dir
+        )
         for module in modules:
             for sdk in module.sdks:
                 sdk_dist_dir = os.path.join(build_release_dist_dir, SDK_VERSION)
                 if build_release.generate_gantry_metadata_and_api_diff:
                     self.dist_sdk_snapshot_gantry_metadata_and_api_diff(
-                        sdk_dist_dir, sdk, module, snapshots_dir)
-                self.populate_dist_snapshot(build_release, module, sdk,
-                                            sdk_dist_dir, snapshots_dir)
+                        sdk_dist_dir, sdk, module, snapshots_dir
+                    )
+                self.populate_dist_snapshot(
+                    build_release, module, sdk, sdk_dist_dir, snapshots_dir
+                )
 
     def populate_bundled_dist(self, build_release, modules, snapshots_dir):
         sdk_dist_dir = self.bundled_mainline_sdks_dir
         for module in modules:
             for sdk in module.sdks:
-                self.populate_dist_snapshot(build_release, module, sdk,
-                                            sdk_dist_dir, snapshots_dir)
+                self.populate_dist_snapshot(
+                    build_release, module, sdk, sdk_dist_dir, snapshots_dir
+                )
 
-    def populate_dist_snapshot(self, build_release, module, sdk, sdk_dist_dir,
-                               snapshots_dir):
+    def populate_dist_snapshot(
+        self, build_release, module, sdk, sdk_dist_dir, snapshots_dir
+    ):
         sdk_type = sdk_type_from_name(sdk)
         subdir = sdk_type.name
 
@@ -1550,10 +1637,12 @@ class SdkDistProducer:
         sdk_path = sdk_snapshot_zip_file(snapshots_dir, sdk)
         transformations = module.transformations(build_release, sdk_type)
         self.dist_sdk_snapshot_zip(
-            build_release, sdk_path, sdk_dist_subdir, transformations)
+            build_release, sdk_path, sdk_dist_subdir, transformations
+        )
 
     def dist_sdk_snapshot_zip(
-        self, build_release, src_sdk_zip, sdk_dist_dir, transformations):
+        self, build_release, src_sdk_zip, sdk_dist_dir, transformations
+    ):
         """Copy the sdk snapshot zip file to a dist directory.
 
         If no transformations are provided then this simply copies the show sdk
@@ -1578,7 +1667,8 @@ class SdkDistProducer:
             # Create a single pattern that will match any of the paths provided
             # in the transformations.
             pattern = "|".join(
-                [f"({re.escape(t.path)})" for t in transformations])
+                [f"({re.escape(t.path)})" for t in transformations]
+            )
 
             # Extract the matching files from the zip into the temporary
             # directory.
@@ -1590,8 +1680,9 @@ class SdkDistProducer:
             # Replace the original entries in the zip with the transformed
             # files.
             paths = [transformation.path for transformation in transformations]
-            copy_zip_and_replace(self, src_sdk_zip, dest_sdk_zip, tmp_dir,
-                                 paths)
+            copy_zip_and_replace(
+                self, src_sdk_zip, dest_sdk_zip, tmp_dir, paths
+            )
 
 
 def print_command(env, cmd):
@@ -1620,8 +1711,8 @@ def extract_matching_files_from_zip(zip_path, dest_dir, pattern):
 def copy_zip_and_replace(producer, src_zip_path, dest_zip_path, src_dir, paths):
     """Copies a zip replacing some of its contents in the process.
 
-     The files to replace are specified by the paths parameter and are relative
-     to the src_dir.
+    The files to replace are specified by the paths parameter and are relative
+    to the src_dir.
     """
     # Get the absolute paths of the source and dest zip files so that they are
     # not affected by a change of directory.
@@ -1636,7 +1727,8 @@ def copy_zip_and_replace(producer, src_zip_path, dest_zip_path, src_dir, paths):
     producer.subprocess_runner.run(
         ["zip", "-q", abs_src_zip_path, "--out", abs_dest_zip_path] + paths,
         # Change into the source directory before running zip.
-        cwd=src_dir)
+        cwd=src_dir,
+    )
 
 
 def apply_transformations(producer, tmp_dir, transformations, build_release):
@@ -1654,7 +1746,9 @@ def apply_transformations(producer, tmp_dir, transformations, build_release):
         os.utime(path, (modified, modified))
 
 
-def create_producer(tool_path, skip_allowed_deps_check):
+def create_producer(
+    tool_path, metalava_path, skip_allowed_deps_check, soong_log_path
+):
     # Variables initialized from environment variables that are set by the
     # calling mainline_modules_sdks.sh.
     out_dir = os.environ["OUT_DIR"]
@@ -1664,11 +1758,16 @@ def create_producer(tool_path, skip_allowed_deps_check):
     tool_path = os.path.relpath(tool_path, top_dir)
     tool_path = tool_path.replace(".py", ".sh")
 
+    # Make it relative to ANDROID_BUILD_TOP.
+    metalava_path = os.path.relpath(metalava_path, top_dir)
+
     subprocess_runner = SubprocessRunner()
     snapshot_builder = SnapshotBuilder(
-        tool_path=tool_path,
+        tool_path=str(tool_path),
+        metalava_path=str(metalava_path),
         subprocess_runner=subprocess_runner,
         out_dir=out_dir,
+        soong_log_dir=os.path.join(dist_dir, soong_log_path),
         skip_allowed_deps_check=skip_allowed_deps_check,
     )
     return SdkDistProducer(
@@ -1727,8 +1826,10 @@ def sdk_type_from_name(name):
     if name.endswith("-test-exports"):
         return TestExports
 
-    raise Exception(f"{name} is not a valid sdk name, expected it to end"
-                    f" with -(sdk|host-exports|test-exports)")
+    raise Exception(
+        f"{name} is not a valid sdk name, expected it to end"
+        " with -(sdk|host-exports|test-exports)"
+    )
 
 
 def filter_modules(modules, target_build_apps):
@@ -1738,37 +1839,57 @@ def filter_modules(modules, target_build_apps):
     return modules
 
 
+def filter_modules_by_flag(modules):
+    """Filters out modules that are behind a feature flag which is not enabled."""
+    return [m for m in modules if not m.flag or is_flag_enabled(m.flag)]
+
+
 def main(args):
     """Program entry point."""
     if not os.path.exists("build/make/core/Makefile"):
         sys.exit("This script must be run from the top of the tree.")
 
     args_parser = argparse.ArgumentParser(
-        description="Build snapshot zips for consumption by Gantry.")
+        description="Build snapshot zips for consumption by Gantry."
+    )
     args_parser.add_argument(
         "--tool-path",
         help="The path to this tool.",
         default="unspecified",
     )
     args_parser.add_argument(
+        "--metalava-path",
+        help="The path to metalava.",
+        default="unspecified",
+    )
+    args_parser.add_argument(
         "--build-release",
         action="append",
         choices=[br.name for br in ALL_BUILD_RELEASES],
-        help="A target build for which snapshots are required. "
-        "If it is \"latest\" then Mainline module SDKs from platform and "
-        "bundled modules are included.",
+        help=(
+            "A target build for which snapshots are required. "
+            'If it is "latest" then Mainline module SDKs from platform and '
+            "bundled modules are included."
+        ),
     )
     args_parser.add_argument(
         "--build-platform-sdks-for-mainline",
         action="store_true",
-        help="Also build the platform SDKs for Mainline modules. "
-        "Defaults to true when TARGET_BUILD_APPS is not set. "
-        "Applicable only if the \"latest\" build release is built.",
+        help=(
+            "Also build the platform SDKs for Mainline modules. "
+            "Defaults to true when TARGET_BUILD_APPS is not set. "
+            'Applicable only if the "latest" build release is built.'
+        ),
     )
     args_parser.add_argument(
         "--skip-allowed-deps-check",
         action="store_true",
         help="Skip apex-allowed-deps-check.",
+    )
+    args_parser.add_argument(
+        "--soong-log-path",
+        help="The path in the dist dir to store soong log files.",
+        default="logs/soong_log",
     )
     args = args_parser.parse_args(args)
 
@@ -1776,20 +1897,29 @@ def main(args):
     if args.build_release:
         selected_build_releases = {b.lower() for b in args.build_release}
         build_releases = [
-            b for b in build_releases
+            b
+            for b in build_releases
             if b.name.lower() in selected_build_releases
         ]
 
     target_build_apps = os.environ.get("TARGET_BUILD_APPS")
-    modules = filter_modules(MAINLINE_MODULES + BUNDLED_MAINLINE_MODULES,
-                             target_build_apps)
+    modules = filter_modules(
+        MAINLINE_MODULES + BUNDLED_MAINLINE_MODULES, target_build_apps
+    )
+
+    modules = filter_modules_by_flag(modules)
 
     # Also build the platform Mainline SDKs either if no specific modules are
     # requested or if --build-platform-sdks-for-mainline is given.
     if not target_build_apps or args.build_platform_sdks_for_mainline:
         modules += PLATFORM_SDKS_FOR_MAINLINE
 
-    producer = create_producer(args.tool_path, args.skip_allowed_deps_check)
+    producer = create_producer(
+        args.tool_path,
+        args.metalava_path,
+        args.skip_allowed_deps_check,
+        args.soong_log_path,
+    )
     producer.dist_generate_sdk_supported_modules_file(modules)
     producer.generate_mainline_modules_info_file(
         modules, os.environ["ANDROID_BUILD_TOP"]

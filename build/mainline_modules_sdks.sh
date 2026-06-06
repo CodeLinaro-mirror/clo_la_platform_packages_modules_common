@@ -15,6 +15,12 @@
 # limitations under the License.
 #
 
+# Add a timestamp to the debug output of every command that is executed.
+export PS4='+ $(date "+%Y/%m/%d %H:%M:%S")\011 '
+# Add a message when the script exits so that it is possible to determine how
+# long the last command executed took.
+trap 'echo Finished' EXIT
+
 function init() {
   declare -ga ARGV
   while (($# > 0)); do
@@ -45,13 +51,8 @@ function main() {
   # Assign to a variable and eval that, since bash ignores any error status from
   # the command substitution if it's directly on the eval line.
   vars="$(TARGET_PRODUCT='' build/soong/soong_ui.bash --dumpvars-mode \
-    --vars="DIST_DIR OUT_DIR")"
+    --vars="ANDROID_JAVA_HOME DIST_DIR OUT_DIR")"
   eval "${vars}"
-
-  # Building with --soong-only and module products requires build_number.txt for
-  # some targets.
-  # Command to populate {OUT_DIR}/soong/build_number.txt.
-  build/soong/soong_ui.bash --make-mode nothing
 
   # Delegate the SDK generation to the python script. Use the python version
   # provided by the build to ensure consistency across build environments.
@@ -63,8 +64,16 @@ function main() {
 
   # The path to this tool is the .sh script that lives alongside the .py script.
   TOOL_PATH="${py3script%.py}.sh"
+
+  # Make sure that Android's java is on the path as that is needed for metalava.
+  export PATH="${ANDROID_JAVA_HOME}/bin:${PATH}"
+
+  # Determine the path to metalava
+  METALAVA_PATH="${ANDROID_HOST_OUT-${OUT_DIR-out}/host/linux-x86}/bin/metalava"
+
   prebuilts/build-tools/linux-x86/bin/py3-cmd -u "${py3script}" \
       --tool-path "${TOOL_PATH}" \
+      --metalava-path "${METALAVA_PATH}" \
       "$@"
 }
 
