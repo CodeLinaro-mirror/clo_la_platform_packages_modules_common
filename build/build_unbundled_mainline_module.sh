@@ -145,10 +145,6 @@ function main() {
     exit 1
   fi
 
-  # Run installclean to remove previous artifacts, so they don't accumulate on
-  # the buildbots.
-  build/soong/soong_ui.bash --make-mode installclean
-
   DIST_DIR="${DIST_DIR}" build_modules
 }
 
