@@ -865,6 +865,34 @@ four
  7
 """)
 
+    def test_copy_zip_and_replace_deduplicates_paths(self):
+        producer = mock.Mock(mm.SdkDistProducer)
+        producer.subprocess_runner = mock.Mock(mm.SubprocessRunner)
+        with mock.patch.object(mm, "set_default_timestamp") as mock_set_timestamp:
+            mm.copy_zip_and_replace(
+                producer,
+                "src.zip",
+                "dest.zip",
+                "src_dir",
+                ["Android.bp", "Android.bp", "other.txt"],
+            )
+            mock_set_timestamp.assert_called_once_with(
+                "src_dir", ["Android.bp", "other.txt"]
+            )
+        producer.subprocess_runner.run.assert_called_once_with(
+            [
+                "zip",
+                "-q",
+                os.path.abspath("src.zip"),
+                "--out",
+                os.path.abspath("dest.zip"),
+                "Android.bp",
+                "other.txt",
+            ],
+            cwd="src_dir",
+        )
+
+
 class TestFilterModulesByFlag(unittest.TestCase):
 
     def test_filter_modules_by_flag(self):
