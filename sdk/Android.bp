@@ -337,6 +337,27 @@ apex_defaults {
     ],
 }
 
+apex_defaults {
+    name: "c-launched-apex-module",
+    defaults: ["any-launched-apex-modules"],
+    min_sdk_version: "37",
+    // Indicates that pre-installed version of this apex can be compressed.
+    // Whether it actually will be compressed is controlled on per-device basis.
+    compressible: true,
+    defaults_visibility: ["//packages/modules:__subpackages__"],
+}
+
+apex_defaults {
+    name: "d-launched-apex-module",
+    defaults: ["any-launched-apex-modules"],
+    // TODO(b/528334233): Update this when possible.
+    min_sdk_version: "37",
+    // Indicates that pre-installed version of this apex can be compressed.
+    // Whether it actually will be compressed is controlled on per-device basis.
+    compressible: true,
+    defaults_visibility: ["//packages/modules:__subpackages__"],
+}
+
 library_linking_strategy_cc_defaults {
     name: "apex-lowest-min-sdk-version",
     defaults_visibility: [
