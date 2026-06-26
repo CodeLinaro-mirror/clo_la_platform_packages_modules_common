@@ -1679,7 +1679,9 @@ class SdkDistProducer:
 
             # Replace the original entries in the zip with the transformed
             # files.
-            paths = [transformation.path for transformation in transformations]
+            paths = sorted(
+                set(transformation.path for transformation in transformations)
+            )
             copy_zip_and_replace(
                 self, src_sdk_zip, dest_sdk_zip, tmp_dir, paths
             )
@@ -1718,7 +1720,7 @@ def copy_zip_and_replace(producer, src_zip_path, dest_zip_path, src_dir, paths):
     # not affected by a change of directory.
     abs_src_zip_path = os.path.abspath(src_zip_path)
     abs_dest_zip_path = os.path.abspath(dest_zip_path)
-
+    paths = sorted(set(paths))
     # Make sure that all the paths being added to the zip file have a fixed
     # timestamp so that the contents of the zip file do not depend on when this
     # script is run, only the inputs.
