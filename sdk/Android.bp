@@ -325,7 +325,7 @@ library_linking_strategy_cc_defaults {
     soong_config_variables: {
         library_linking_strategy: {
             prefer_static: {
-                min_sdk_version: select(release_flag("RELEASE_REMOVE_APEX_INHERIT_FROM_APEX_LOWEST_MIN_SDK_VERSION"), {
+                min_sdk_version: select(release_flag("RELEASE_DELETE_APEX_INHERIT_FROM_APEX_LOWEST_MIN_SDK_VERSION"), {
                     true: APEX_LOWEST_MIN_SDK_VERSION,
                     default: "apex_inherit",
                 }),
