@@ -130,7 +130,6 @@ function build_modules() {
 
   build/soong/soong_ui.bash --make-mode "$@" \
     ALWAYS_EMBED_NOTICES=true \
-    MODULE_BUILD_FROM_SOURCE=true \
     ${extra_build_params} \
     "${RUN_ERROR_PRONE:+"RUN_ERROR_PRONE=true"}" \
     "${CHECK_API:+"checkapi"}" \
