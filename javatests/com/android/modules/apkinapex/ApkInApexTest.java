@@ -74,9 +74,18 @@ public class ApkInApexTest extends BaseHostJUnit4Test {
                 );
 
         assertThat(packages)
-                .containsNoneOf(
-                        "com.android.modules.apkinapex.apps.futureminsdk",
+                .doesNotContain(
                         "com.android.modules.apkinapex.apps.pastmaxsdk"
                 );
+
+        if (deviceSdkLevel.isDeviceAtLeastC()) {
+            // Future min SDK (with a codename) is allowed on C+.
+            assertThat(packages)
+                    .contains("com.android.modules.apkinapex.apps.futureminsdk");
+        } else {
+            // In older Android versions, Future min SDK is not allowed.
+            assertThat(packages)
+                    .doesNotContain("com.android.modules.apkinapex.apps.futureminsdk");
+        }
     }
 }
