@@ -472,6 +472,9 @@ class SnapshotBuilder:
             # Set SOONG_SDK_SNAPSHOT_USE_SRCJAR to generate .srcjars inside
             # sdk zip files as expected by prebuilt drop.
             "SOONG_SDK_SNAPSHOT_USE_SRCJAR": "true",
+            # Set SOONG_SDK_SNAPSHOT_JAVA_VERSION to configure the Java version
+            # used for stubs generation in the SDK snapshot.
+            "SOONG_SDK_SNAPSHOT_JAVA_VERSION": "1.8",
         }
         extraEnv.update(build_release.soong_env)
 
