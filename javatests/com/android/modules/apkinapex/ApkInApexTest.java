@@ -22,6 +22,7 @@ import static org.junit.Assert.assertThrows;
 
 import com.android.modules.utils.build.testing.DeviceSdkLevel;
 import com.android.tradefed.device.DeviceNotAvailableException;
+import com.android.tradefed.device.DeviceProperties;
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.internal.util.test.SystemPreparer;
@@ -78,8 +79,8 @@ public class ApkInApexTest extends BaseHostJUnit4Test {
                         "com.android.modules.apkinapex.apps.pastmaxsdk"
                 );
 
-        if (deviceSdkLevel.isDeviceAtLeastC()) {
-            // Future min SDK (with a codename) is allowed on C+.
+        if (getDevice().getApiLevelFull() >= 3700001 && isReleaseBuild()) {
+            // Future min SDK (with a codename) is allowed on 26Q3+ REL builds.
             assertThat(packages)
                     .contains("com.android.modules.apkinapex.apps.futureminsdk");
         } else {
@@ -87,5 +88,9 @@ public class ApkInApexTest extends BaseHostJUnit4Test {
             assertThat(packages)
                     .doesNotContain("com.android.modules.apkinapex.apps.futureminsdk");
         }
+    }
+
+  private boolean isReleaseBuild() throws DeviceNotAvailableException {
+        return "REL".equals(getDevice().getProperty(DeviceProperties.BUILD_CODENAME));
     }
 }
